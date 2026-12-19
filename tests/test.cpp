@@ -58,6 +58,8 @@ HRESULT makeSample(const vector<BYTE>& bytes, IMFSample** out) {
     return (*out)->AddBuffer(b.Get());
 }
 
+#include "textcheck.h"
+
 HRESULT checkRender(HWND hwnd) {
     Renderer r;
     for (auto f : {Format::YUY2, Format::UYVY, Format::NV12, Format::RGB32, Format::I420, Format::YV12}) {
@@ -91,6 +93,13 @@ HRESULT checkRender(HWND hwnd) {
         RUN(r.draw());
         RUN(Probe::pixel(r,80,2,0,0,0));
         RUN(Probe::pixel(r,80,25,255,0,0));
+        for (auto filter : {Filter::Text,Filter::Sharp}) {
+            r.setFilter(filter);
+            REQUIRE(r.currentFilter()==(f==Format::NV12 && !r.warp ? filter : Filter::Original));
+            RUN(r.draw());
+            RUN(Probe::pixel(r,80,25,255,0,0));
+        }
+        r.setFilter(Filter::Original);
         if (f == Format::RGB32) RUN(Probe::pixel(r,80,95,0,0,255));
         RUN(r.present());
         bytes.resize(3);
@@ -135,6 +144,12 @@ HRESULT checkDesktop(HWND hwnd) {
         RUN(r.setView(View::Desktop,c.portrait,c.turn));
         RUN(r.draw());
         RUN(Probe::perimeter(r,sw,sh));
+        r.setFilter(Filter::Text);
+        RUN(r.draw());
+        RUN(Probe::perimeter(r,sw,sh));
+        r.setFilter(Filter::Sharp);
+        RUN(r.draw());
+        RUN(Probe::perimeter(r,sw,sh));
         // The source's top-left marker must move to the correct corner.
         const int mx=c.portrait && c.turn==1 ? sw-100 : 100;
         const int my=c.portrait && c.turn==2 ? sh-100 : 100;
@@ -144,6 +159,7 @@ HRESULT checkDesktop(HWND hwnd) {
             RUN(Probe::pixel(r,sw/2+delta,sh/2,gray,gray,gray));
             RUN(Probe::pixel(r,sw/2,sh/2+delta,gray,gray,gray));
         }
+        r.setFilter(Filter::Original);
         RUN(r.setView(View::Whole,c.portrait,c.turn));
         RUN(r.draw());
         RUN(Probe::pixel(r,0,0,original,original,original));
@@ -220,20 +236,36 @@ HRESULT checkPreview() {
     app.saved={};
     app.path=L"synthetic-test";
     app.devices={{L"USB test",app.path}};
-    app.modes={{4,2,30,1,&kinds[0],{}}};
+    app.modes={{4,2,30,1,&kinds[2],{}}};
     app.selected=0;
     app.active=true;
     ShowWindow(h,SW_SHOWNOACTIVATE);
     app.arrange();
-    Layout layout{Format::YUY2,4,2,8,2,false,false};
+    Layout layout{Format::NV12,4,2,4,2,false,false};
     RUN(app.render.open(app.video,layout));
     Update frame;
-    RUN(makeSample({81,90,81,240,81,90,81,240,81,90,81,240,81,90,81,240},&frame.sample));
+    RUN(makeSample({81,81,81,81,81,81,81,81,90,240,90,240},&frame.sample));
     app.receive(frame);
     REQUIRE(app.visible && IsWindowVisible(app.video));
     app.command(fullId);
     REQUIRE(app.full && !IsWindowVisible(app.buttons[deviceId]));
     const auto session=app.serial;
+    for (auto filter : {Filter::Text,Filter::Sharp,Filter::Original}) {
+        app.setFilter(filter);
+        REQUIRE(app.active && app.full && app.serial==session);
+        REQUIRE(app.render.currentFilter()==(app.render.warp ? Filter::Original : filter));
+    }
+    if (!app.render.warp) {
+        app.setFilter(Filter::Sharp);
+        RUN(app.render.configure({Format::YUY2,4,2,8,2,false,false}));
+        app.render.setFilter(app.saved.filter);
+        REQUIRE(app.displayedFilter()==Filter::Original && app.saved.filter==Filter::Sharp);
+        app.setFilter(Filter::Text);
+        REQUIRE(app.saved.filter==Filter::Sharp);
+        RUN(app.render.configure(layout));
+        app.render.setFilter(app.saved.filter);
+        REQUIRE(app.displayedFilter()==Filter::Sharp && app.serial==session);
+    }
     app.changeView(View::Desktop);
     REQUIRE(app.active && app.visible && app.full && app.serial==session && app.saved.view==View::Desktop);
     SendMessageW(h,WM_DISPLAYCHANGE,32,0);
@@ -286,6 +318,23 @@ HRESULT tests(HWND hwnd, const wchar_t* file) {
         restored.load();
         REQUIRE(restored.path==settings.path && restored.mode==settings.mode && restored.play && restored.fullscreen);
         REQUIRE(restored.view==View::Desktop && restored.portraitTurn==2);
+        REQUIRE(WritePrivateProfileStringW(L"Video",L"Filter",nullptr,settings.file.c_str()));
+        restored.load();
+        REQUIRE(restored.filter==Filter::Original && restored.mode==settings.mode && restored.play);
+        REQUIRE(restored.view==View::Desktop && restored.portraitTurn==2 && restored.fullscreen);
+        for (auto filter : {Filter::Text,Filter::Sharp,Filter::Original}) {
+            settings.filter=filter;
+            REQUIRE(settings.save());
+            restored.load();
+            REQUIRE(restored.filter==filter && restored.path==settings.path && restored.mode==settings.mode);
+            REQUIRE(GetPrivateProfileIntW(L"Video",L"Filter",99,settings.file.c_str())==UINT(filter)+1);
+        }
+        for (auto invalid : {L"0",L"4",L"3broken",L"-1"}) {
+            REQUIRE(WritePrivateProfileStringW(L"Video",L"Filter",invalid,settings.file.c_str()));
+            restored.load();
+            REQUIRE(restored.filter==Filter::Original);
+        }
+        puts("PASS 1.2.0 INI, all three filter preferences and invalid values");
         REQUIRE(WritePrivateProfileStringW(L"Video",L"View",L"2",settings.file.c_str()));
         restored.load();
         REQUIRE(restored.view==View::Desktop && restored.mode==settings.mode && restored.path==settings.path);
@@ -302,6 +351,7 @@ HRESULT tests(HWND hwnd, const wchar_t* file) {
     }
     RUN(checkRender(hwnd));
     RUN(checkDesktop(hwnd));
+    RUN(checkText(hwnd));
     if (file) RUN(checkFile(hwnd,file));
     RUN(checkPreview());
     return S_OK;

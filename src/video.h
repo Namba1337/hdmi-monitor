@@ -113,6 +113,7 @@ struct Layout {
 };
 
 enum class View : UINT { Whole = 0, Desktop = 1 };
+enum class Filter : UINT { Original, Text, Sharp };
 
 struct Region {
     double aspect;

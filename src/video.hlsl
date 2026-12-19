@@ -9,6 +9,10 @@ cbuffer Parameters : register(b0) {
     float2 lastCenter;
     float shiftX;
     uint rotation;
+#ifdef TEXT_SHADER
+    float2 stepUV;
+    float2 dimensions;
+#endif
 };
 
 struct Vertex {

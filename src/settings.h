@@ -5,6 +5,7 @@ struct Settings {
     wstring file, path, mode;
     bool play{}, fullscreen{};
     View view = View::Whole;
+    Filter filter = Filter::Original;
     UINT portraitTurn{}; // 0 upright, 1 clockwise, 2 counterclockwise
     void load() {
         wchar_t buf[4096]{};
@@ -24,12 +25,17 @@ struct Settings {
         view = (v == 1 || v == 2) ? View::Desktop : View::Whole;
         const UINT turn = GetPrivateProfileIntW(L"Video", L"PortraitTurn", 0, file.c_str());
         portraitTurn = turn <= 2 ? turn : 0;
+        // The INI uses the same numbers as the keyboard shortcuts.
+        GetPrivateProfileStringW(L"Video", L"Filter", L"1", buf, ARRAYSIZE(buf), file.c_str());
+        filter = !wcscmp(buf,L"3") ? Filter::Sharp : !wcscmp(buf,L"2") ? Filter::Text : Filter::Original;
     }
     bool save() const {
         if (file.empty() || !WritePrivateProfileStringW(L"Video",L"View",
             std::to_wstring(UINT(view)).c_str(),file.c_str())) return false;
         if (!WritePrivateProfileStringW(L"Video",L"PortraitTurn",
             std::to_wstring(portraitTurn).c_str(),file.c_str())) return false;
+        if (!WritePrivateProfileStringW(L"Video",L"Filter",
+            std::to_wstring(UINT(filter)+1).c_str(),file.c_str())) return false;
         if (path.empty()) return true;
         return WritePrivateProfileStringW(L"Video",L"Device",path.c_str(),file.c_str()) &&
                WritePrivateProfileStringW(L"Video",L"Mode",mode.c_str(),file.c_str()) &&

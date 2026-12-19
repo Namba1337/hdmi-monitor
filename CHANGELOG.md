@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Added the three filters from the owner-tested experimental build. Press 1 for Original, 2 for Text or 3 for Sharp. T switches between Original and Text.
+- Saved the preferred filter in `HDMIMonitor.ini`. Upgrades from v1.2.0 keep their existing settings and start with Original.
+- Preserved the filter preference during temporary fallback to Original when NV12 or hardware rendering is unavailable.
+- For terminal text, the owner preferred Sharp with a 1080 × 1728 source and 1920 × 1080 NV12 capture on the Lenovo Miix 320.
+
 ## 1.2.0
 
 - Desktop mode follows the Windows display orientation and uses 16:10 in landscape or 10:16 in portrait.

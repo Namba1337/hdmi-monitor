@@ -50,6 +50,7 @@ struct App {
     HDEVNOTIFY notice{};
     WINDOWPLACEMENT placement{sizeof(placement)};
     bool portrait{}, full{}, mouseHidden{}, active{}, visible{}, missing{}, autoResume{}, retry{}, menu{}, closed{};
+    bool saveFailed{};
     UINT serial{}, count{};
     ULONGLONG lastFrame{}, lastStats{}, lastRetry{};
     Capture capture;
@@ -82,6 +83,7 @@ struct App {
         db.dbcc_classguid = {0x65e8773d,0x8f56,0x11d0,{0xa3,0xb9,0x00,0xa0,0xc9,0x22,0x31,0x96}}; // KSCATEGORY_CAPTURE
         notice = RegisterDeviceNotificationW(window,&db,DEVICE_NOTIFY_WINDOW_HANDLE);
         saved.load();
+        updateTitle();
         syncDisplay(false);
         path = saved.path; key = saved.mode; autoResume = saved.play;
         title = L"Поиск устройств…";
@@ -196,8 +198,26 @@ struct App {
         SetFocus(window);
     }
 
+    Filter displayedFilter() const { return active ? render.currentFilter() : saved.filter; }
+    void updateTitle() {
+        wstring s=L"HDMI Monitor   •   ";
+        s+=displayedFilter()==Filter::Sharp ? L"3  Резкость" :
+           displayedFilter()==Filter::Text ? L"2  Текст" : L"1  Оригинал";
+        if (active && !render.canSharpen()) s+=L"   •   Для фильтров 2 и 3 нужны NV12 и GPU";
+        else s+=L"   •   1 / 2 / 3";
+        if (saveFailed) s+=L"   •   Не удалось сохранить настройки";
+        SetWindowTextW(window,s.c_str());
+    }
+    void setFilter(Filter next) {
+        if (active && next!=Filter::Original && !render.canSharpen()) return;
+        saved.filter=next;
+        if (active) render.setFilter(next);
+        storeSettings();
+        InvalidateRect(video,nullptr,FALSE);
+    }
     void storeSettings() {
-        SetWindowTextW(window,saved.save() ? L"HDMI Monitor" : L"HDMI Monitor   •   Не удалось сохранить настройки");
+        saveFailed=!saved.save();
+        updateTitle();
     }
     void halt() {
         ++serial;
@@ -208,6 +228,7 @@ struct App {
         stats.clear();
         capture.close();
         render.reset();
+        if (!closed) updateTitle();
     }
     void idle(const wstring& a, const wstring& b) {
         title=a; hint=b;
@@ -246,6 +267,8 @@ struct App {
         if (FAILED(hr)) { error(hr,L"Формат недоступен"); return; }
         hr=render.open(video,layout,saved.view,portrait,saved.portraitTurn);
         if (FAILED(hr)) { error(hr,L"Ошибка Direct3D"); return; }
+        render.setFilter(saved.filter);
+        updateTitle();
         lastFrame=lastStats=GetTickCount64();
         count=0;
         SetTimer(window,statsTimer,1000,nullptr);
@@ -295,6 +318,8 @@ struct App {
             if (SUCCEEDED(hr) && !capture.matches(modes[selected])) hr=MF_E_INVALIDMEDIATYPE;
             if (SUCCEEDED(hr)) hr=render.configure(l);
             if (FAILED(hr)) { u.sample.Reset(); error(hr,L"Формат изменился"); return; }
+            render.setFilter(saved.filter);
+            updateTitle();
         }
         if (!u.sample) return;
         lastFrame=GetTickCount64();
@@ -361,7 +386,13 @@ struct App {
             portrait ? L"10:16 — убрать поля" : L"16:10 — убрать боковые поля"};
         for (UINT i=0; i<ARRAYSIZE(viewOptions); ++i)
             AppendMenuW(popup,MF_STRING|(i==UINT(saved.view) ? MF_CHECKED : 0),i+1,viewOptions[i]);
+        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+        const wchar_t* filters[]={L"Оригинал\t1",L"Текст\t2",L"Резкость\t3"};
+        for (UINT i=0; i<ARRAYSIZE(filters); ++i)
+            AppendMenuW(popup,MF_STRING|(i==UINT(displayedFilter()) ? MF_CHECKED : 0)|
+                (i && active && !render.canSharpen() ? MF_GRAYED : 0),i+3,filters[i]);
         int index=popupIndex(popup,viewId);
+        if (index>=2 && index<=4) { setFilter(Filter(index-2)); return; }
         if (index>=0 && UINT(index)<ARRAYSIZE(viewOptions)) changeView(View(index));
     }
     void select(bool device) {
@@ -550,6 +581,15 @@ int run(HINSTANCE instance, int show) {
             case VK_F5: id=refreshId; break;
             case 'D': id=deviceId; break;
             case 'M': id=modeId; break;
+            case 'T':
+            case '1':
+            case '2':
+            case '3':
+                if (!(msg.lParam & (1L<<30)))
+                    app.setFilter(msg.wParam=='T' ?
+                        (app.displayedFilter()==Filter::Original ? Filter::Text : Filter::Original) :
+                        Filter(msg.wParam-'1'));
+                continue;
             case 'R':
                 if (!(msg.lParam & (1L<<30)) && app.portrait && app.saved.view==View::Desktop) {
                     app.saved.portraitTurn=(app.saved.portraitTurn+1)%3;

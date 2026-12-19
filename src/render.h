@@ -4,6 +4,8 @@
 #include <dxgi1_3.h>
 #include "vs.h"
 #include "ps.h"
+#include "textps.h"
+#include "sharpps.h"
 
 class LockedFrame {
     ComPtr<IMFMediaBuffer> buffer;
@@ -79,6 +81,8 @@ class Renderer {
     ComPtr<ID3D11RenderTargetView> target;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11PixelShader> textPS, sharpPS;
+    Filter filter = Filter::Original;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11Buffer> params;
     Plane planes[3];
@@ -115,6 +119,11 @@ class Renderer {
         factory->MakeWindowAssociation(GetAncestor(hwnd, GA_ROOT), DXGI_MWA_NO_ALT_ENTER);
         CHECK_HR(device->CreateVertexShader(vertexCode, sizeof(vertexCode), nullptr, &vs));
         CHECK_HR(device->CreatePixelShader(pixelCode, sizeof(pixelCode), nullptr, &ps));
+        // Optional. A device without this shader must still run the original viewer.
+        if (!software) {
+            device->CreatePixelShader(textCode, sizeof(textCode), nullptr, &textPS);
+            device->CreatePixelShader(sharpCode, sizeof(sharpCode), nullptr, &sharpPS);
+        }
         D3D11_SAMPLER_DESC s{};
         s.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -137,6 +146,9 @@ class Renderer {
     }
 public:
     bool warp{};
+    bool canSharpen() const { return textPS && sharpPS && layout.format==Format::NV12; }
+    Filter currentFilter() const { return filter; }
+    void setFilter(Filter next) { filter=canSharpen() ? next : Filter::Original; }
     void reset() {
         if (ctx) {
             ctx->ClearState();
@@ -159,6 +171,7 @@ public:
     }
     HRESULT configure(const Layout& l) {
         layout = l;
+        if (!canSharpen()) filter=Filter::Original;
         ready = false;
         for (auto& plane : planes) plane = {};
         const UINT w = l.w, h = l.h;
@@ -192,13 +205,15 @@ public:
             float scaleX, scaleY, minX, minY;
             float maxX, maxY, shiftX;
             UINT rotation;
+            float stepX, stepY, dimensions[2];
         };
         Params p{float(l.w), UINT(l.format), l.full ? 0.f : 16.f / 255, l.full ? 1.f : 255.f / 219,
             k * (l.bt709 ? 1.5748f : 1.402f), k * (l.bt709 ? -.18732f : -.34414f),
             k * (l.bt709 ? -.46812f : -.71414f), k * (l.bt709 ? 1.8556f : 1.772f),
             src.width, src.height,
             left + shift + .5f/l.w, top + .5f/l.h,
-            1.f - left + shift - .5f/l.w, 1.f - top - .5f/l.h, shift, rotation};
+            1.f - left + shift - .5f/l.w, 1.f - top - .5f/l.h, shift, rotation,
+            1.f/l.w, 1.f/l.h, {float(l.w),float(l.h)}};
         D3D11_BUFFER_DESC b{};
         b.ByteWidth = sizeof(p); b.BindFlags = D3D11_BIND_CONSTANT_BUFFER; b.Usage = D3D11_USAGE_IMMUTABLE;
         D3D11_SUBRESOURCE_DATA data{&p, 0, 0};
@@ -240,7 +255,8 @@ public:
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(vs.Get(), nullptr, 0);
         ctx->VSSetConstantBuffers(0, 1, params.GetAddressOf());
-        ctx->PSSetShader(ps.Get(), nullptr, 0);
+        ctx->PSSetShader(filter==Filter::Sharp ? sharpPS.Get() :
+                         filter==Filter::Text ? textPS.Get() : ps.Get(), nullptr, 0);
         ctx->PSSetSamplers(0, 1, sampler.GetAddressOf());
         ctx->PSSetConstantBuffers(0, 1, params.GetAddressOf());
         ID3D11ShaderResourceView* views[]{planes[0].view.Get(), planes[1].view.Get(), planes[2].view.Get()};

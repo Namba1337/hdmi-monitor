@@ -28,6 +28,12 @@ function Confirm-Window([bool]$full) {
     $toolbar = [MonitorTest]::IsWindowVisible([MonitorTest]::GetDlgItem($window,1))
     if ($process.HasExited -or !$process.Responding -or ($full -eq $toolbar) -or ($full -eq [bool]$caption)) { throw "Window state incorrect, full=$full" }
 }
+function Confirm-Filter([int]$expected) {
+    $process.Refresh()
+    if ($process.MainWindowTitle -notmatch "Monitor\s+\S+\s+$expected\s") {
+        throw "Unexpected filter title: $($process.MainWindowTitle)"
+    }
+}
 function Save-TestWindow([string]$name) {
     $rect = New-Object MonitorTest+Rect
     [void][MonitorTest]::GetWindowRect($window,[ref]$rect)
@@ -56,11 +62,25 @@ foreach ($state in 'first','restored','legacy','missing') {
         if (!$window.ToInt64()) {throw 'No main window'}
         Confirm-Window $false
         if ([MonitorTest]::IsWindowEnabled([MonitorTest]::GetDlgItem($window,3))) {throw 'Unexpected selection'}
+        if ($state -eq 'restored') { Confirm-Filter 3 } else { Confirm-Filter 1 }
         Save-TestWindow $state
         Send-TestKey 116
         Send-TestKey 122
         Confirm-Window $true
+        Send-TestKey 49
+        Confirm-Filter 1
+        Send-TestKey 84
+        Confirm-Filter 2
+        Send-TestKey 84
+        Confirm-Filter 1
+        Send-TestKey 50
+        Confirm-Filter 2
+        Send-TestKey 51
+        Confirm-Filter 3
         Send-TestKey 90
+        if (!(Select-String -LiteralPath "$folder\HDMIMonitor.ini" -Pattern '^Filter=3$' -Quiet)) {
+            throw 'Filter lost on view change'
+        }
         $expected = if ($state -in 'restored','legacy') { 0 } else { 1 }
         if (!(Select-String -LiteralPath "$folder\HDMIMonitor.ini" -Pattern "^View=$expected$" -Quiet)) {
             throw "Unexpected view after Z in $state"
@@ -78,7 +98,7 @@ foreach ($state in 'first','restored','legacy','missing') {
         if (!$process.WaitForExit(5000)) {throw 'Shutdown timeout'}
     }
     if ($process.ExitCode -ne 0) {throw "Exit code $($process.ExitCode)"}
-    Write-Output "PASS $state / F5 / F11 / Z / Esc / clean exit"
+    Write-Output "PASS $state / F5 / F11 / 1/2/3/T / Z / Esc / clean exit"
 }
 Remove-Item -LiteralPath "$folder\HDMIMonitor.ini","$folder\HDMIMonitor.exe"
 Remove-Item -LiteralPath $folder

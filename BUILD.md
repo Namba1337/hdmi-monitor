@@ -2,7 +2,7 @@
 
 ## Toolchain
 
-The v1.2.0 release was built with Visual Studio 2022 Build Tools 17.14, MSVC v143 x86/x64 **14.44.35207** and Windows SDK **10.0.26100.0**. In Visual Studio Installer, select Desktop development with C++ and include those components. The SDK supplies RC and FXC. End users only need the release EXE and Windows multimedia components.
+The v1.3.0 release was built with Visual Studio 2022 Build Tools 17.14, MSVC v143 x86/x64 **14.44.35207** and Windows SDK **10.0.26100.0**. In Visual Studio Installer, select Desktop development with C++ and include those components. The SDK supplies RC and FXC. End users only need the release EXE and Windows multimedia components.
 
 ## Release build
 
@@ -16,7 +16,7 @@ Get-FileHash .\release\HDMIMonitor.exe -Algorithm SHA256
 
 The script finds VS 2022 with vswhere, selects the x86 toolchain and SDK, compiles the shaders into headers and embeds the icon and version resource. It uses C++17, /O2, /MT, /W4, /WX, /MACHINE:X86 and /Brepro. Intermediate files go in `build\`. Use matching tool versions for binary comparisons.
 
-The accepted **v1.2.0** executable is 214,528 bytes. Its SHA-256 is `6AE4C170C7E339FD06991F94EEC6A14889A97A5B9F9FB770201769F7BBA60F2D`.
+The **v1.3.0** executable is 221,184 bytes. Its SHA-256 is `1615ABEA2356A248BC5483D4C966F20DBEFB84E2CAD9976BE4704E190AC49CFA`.
 
 ## Automated checks
 
@@ -33,7 +33,9 @@ The native tests enumerate devices without opening a camera. They check mode sel
 
 Synthetic NV12 tests cover 1920 × 1200 and 1200 × 1920 outputs with direct 1680 × 1050 and 1050 × 1680 frames, padded 1920 × 1080 and 1080 × 1920 frames, and both rotation corrections. The tests leave the physical monitor orientation unchanged.
 
-The smoke script runs copies of the release with fresh settings, saved settings, legacy `View=2` and a missing device. It checks F5, F11, Z, Esc, saved view selection and clean exit. Window captures remain in `build\`.
+The text fixture simulates a 1080 × 1728 source in a 1920 × 1080 NV12 frame, both upright and sideways. It exercises Original, Text and Sharp on the same frame and checks that switching back restores the original pixels. It skips GPU-only diagnostics on WARP. Additional tests cover old INI files, invalid filter values and temporary fallback on non-NV12 output.
+
+The smoke script runs copies of the release with fresh settings, saved settings, legacy `View=2` and a missing device. It checks F5, F11, 1/2/3, T, Z, Esc, saved filter and view selection, and clean exit. Window captures remain in `build\`.
 
 ## Optional MJPEG test
 
@@ -48,6 +50,6 @@ This checks system decoding, frame dropping during a consumer pause, end of stre
 
 ## Hardware checks
 
-On the target laptop, check all four desktop edges, the taskbar and round icons in both orientations. Press Z twice and restart the app to verify that the selected view persists. Test USB reconnection and compare latency and resource usage separately on the actual hardware. The [README](README.md#testing-and-latency) records the scope of owner acceptance.
+On the target laptop, check all four desktop edges, the taskbar and round icons in both orientations. Press Z twice. Compare terminal text with keys 1, 2 and 3, then restart the app to verify that both view and filter persist. Test USB reconnection and compare latency and resource usage separately on the actual hardware. The [README](README.md#testing-and-latency) records the scope of owner acceptance.
 
 Microsoft references cover [asynchronous reading](https://learn.microsoft.com/windows/win32/medfound/using-the-source-reader-in-asynchronous-mode), [MF_LOW_LATENCY](https://learn.microsoft.com/windows/win32/medfound/mf-low-latency) and [native format selection](https://learn.microsoft.com/windows/win32/api/mfreadwrite/nf-mfreadwrite-imfsourcereaderex-setnativemediatype).

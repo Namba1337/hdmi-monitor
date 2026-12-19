@@ -11,6 +11,8 @@ if not exist release mkdir release
 pushd build || exit /b 1
 fxc /nologo /O3 /WX /T vs_4_0 /E vs /Fh vs.h /Vn vertexCode ..\src\video.hlsl || exit /b 1
 fxc /nologo /O3 /WX /T ps_4_0 /E ps /Fh ps.h /Vn pixelCode ..\src\video.hlsl || exit /b 1
+fxc /nologo /O3 /WX /T ps_4_0 /E psText /Fh textps.h /Vn textCode ..\src\text.hlsl || exit /b 1
+fxc /nologo /O3 /WX /T ps_4_0 /E psText /D SHARP=1 /Fh sharpps.h /Vn sharpCode ..\src\text.hlsl || exit /b 1
 set "FLAGS=/nologo /std:c++17 /permissive- /utf-8 /EHsc /O2 /MT /W4 /WX /DNDEBUG /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /I. /I..\src"
 set "LIBS=user32.lib gdi32.lib ole32.lib mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib d3d11.lib dxgi.lib"
 set "LINKFLAGS=/WX /MACHINE:X86 /OPT:REF /OPT:ICF /INCREMENTAL:NO /DYNAMICBASE /NXCOMPAT /Brepro"
