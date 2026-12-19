@@ -1,0 +1,10 @@
+/build/
+/release/
+HDMIMonitor.ini
+/.vs/
+*.exe
+*.obj
+*.pdb
+*.user
+Thumbs.db
+Desktop.ini
