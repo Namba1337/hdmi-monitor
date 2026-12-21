@@ -1,8 +1,8 @@
 # HDMI Monitor
 
-Turn a Windows laptop or tablet into a display for another computer using a USB HDMI capture card. HDMI Monitor is a portable, video-only viewer for Windows 10 x86. It runs offline and needs no installer.
+Turn a Windows laptop or tablet into a display for another computer using a USB HDMI capture card. HDMI Monitor is a portable viewer for Windows 10 x86. It runs offline and needs no installer.
 
-**[Download HDMI Monitor 1.3.0 for Windows x86](https://github.com/Namba1337/hdmi-monitor/releases/download/v1.3.0/HDMIMonitor.exe)** · [Release notes](https://github.com/Namba1337/hdmi-monitor/releases/tag/v1.3.0) · [Build from source](BUILD.md)
+**[Download HDMI Monitor 1.4.0 for Windows x86](https://github.com/Namba1337/hdmi-monitor/releases/download/v1.4.0/HDMIMonitor.exe)** · [Release notes](https://github.com/Namba1337/hdmi-monitor/releases/tag/v1.4.0) · [Build from source](BUILD.md)
 
 ## Quick start
 
@@ -12,7 +12,15 @@ Turn a Windows laptop or tablet into a display for another computer using a USB 
 4. Press **M** to select a resolution, frame rate and pixel format reported by the driver. Try **1920 × 1080 NV12** if available. If the device struggles, try 1280 × 720 at 30 fps.
 5. Press **F11** for full screen. If a centered 16:10 desktop has black borders, press **Z**.
 
-The viewer requires a capture device accessible through Windows Media Foundation and Direct3D 11. Windows 10 N may need the Media Feature Pack. Audio playback and recording are outside the scope of this app.
+The viewer requires a capture device accessible through Windows Media Foundation and Direct3D 11. Windows 10 N may need the Media Feature Pack.
+
+## Audio preview
+
+Select HDMI as the audio output on the source computer. Starting the preview plays the card's audio through the default Windows output on the viewing laptop. Use **Windows Volume Mixer → HDMI Monitor** for volume and mute. Space stops both streams. No audio files are saved.
+
+The viewer matches the selected USB video device to an active audio input in the same Windows device container. It never falls back to the default microphone. If you select a USB webcam with its own microphone, that microphone can be the matching input. Use headphones to avoid feedback.
+
+If the input is missing, disabled or reported separately by the driver, video continues silently. Check the card under Windows recording devices and check microphone access for desktop apps. The viewer retries automatically. If Windows assigns a different video device identifier after reconnection, select the card again with **D**.
 
 ## Recommended settings for text
 
@@ -59,14 +67,14 @@ If the capture card delivers the portrait desktop sideways, press **R** in 10:16
 ## Settings and troubleshooting
 
 - Settings are stored in `HDMIMonitor.ini` beside the executable. Closing the app during preview enables automatic reopening of that device. Stop the preview first to disable this. To reset settings, close the app and delete the INI.
-- To upgrade from v1.2.0, close the viewer and replace only `HDMIMonitor.exe`. Keep `HDMIMonitor.ini`. Existing device, format, view, rotation, playback and full-screen settings are retained. The separate experimental INI is left untouched.
+- To upgrade from v1.2.0 or v1.3.0, close the viewer and replace only `HDMIMonitor.exe`. Keep `HDMIMonitor.ini` to retain your settings. Audio starts automatically with the preview when a matching input is available.
 - The app saves the selected filter in the INI's `[Video]` section as `Filter=1`, `2` or `3`. Missing or invalid values default to Original. The retired `View=2` maps to desktop mode. Missing or unknown view values select full frame.
 - When the USB device disappears, the viewer clears the preview and waits for the same device identifier. If needed, press F5 or select the card again. Disconnecting only the HDMI cable may leave the card sending black frames.
 - If access is denied, check Windows camera permissions for desktop apps. The CPU indicator means Direct3D is using the WARP software renderer.
 
 ## Testing and latency
 
-The owner confirmed v1.2.0 in both orientations on a Lenovo Miix 320 and subsequently accepted the experimental filter build. The v1.3.0 release uses the same compiled shaders as that experiment. The [automated checks](BUILD.md#automated-checks) cover rendering, filter selection and settings compatibility. No numerical latency or resource measurements on the Lenovo are claimed.
+The owner confirmed v1.2.0 in both orientations on a Lenovo Miix 320 and subsequently accepted the experimental filters and the v1.4.0 audio preview. The [automated checks](BUILD.md#automated-checks) cover rendering, filter selection, settings compatibility and audio handling. No numerical latency or resource measurements on the Lenovo are claimed.
 
 The asynchronous Media Foundation reader keeps only the latest pending frame. Direct3D 11 handles scaling and color conversion. The fps indicator counts successful presentation calls. Actual delay also depends on the source, capture hardware, driver and display.
 

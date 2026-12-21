@@ -59,6 +59,7 @@ HRESULT makeSample(const vector<BYTE>& bytes, IMFSample** out) {
 }
 
 #include "textcheck.h"
+#include "audiocheck.h"
 
 HRESULT checkRender(HWND hwnd) {
     Renderer r;
@@ -291,6 +292,7 @@ HRESULT tests(HWND hwnd, const wchar_t* file) {
     vector<Device> list;
     RUN(enumerate(list));
     printf("Video sources: %zu (no activation)\n", list.size());
+    RUN(checkAudio(list));
     vector<Mode> modes{{1920,1080,5,1,&kinds[0],{}},{1280,720,30000,1001,&kinds[7],{}},
                        {1280,720,30,1,&kinds[0],{}}};
     REQUIRE(chooseMode(modes,L"") == 2 && chooseMode(modes,modes[0].key()) == 0);

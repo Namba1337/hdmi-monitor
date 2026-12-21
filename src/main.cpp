@@ -2,6 +2,7 @@
 #include "render.h"
 #include "settings.h"
 #include <dbt.h>
+#include "audio.h"
 
 namespace {
 constexpr COLORREF canvas = RGB(13, 18, 26), bar = RGB(23, 31, 43), button = RGB(36, 47, 62),
@@ -54,6 +55,7 @@ struct App {
     UINT serial{}, count{};
     ULONGLONG lastFrame{}, lastStats{}, lastRetry{};
     Capture capture;
+    audio::Monitor sound;
     Renderer render;
     vector<Device> devices;
     vector<Mode> modes;
@@ -226,6 +228,7 @@ struct App {
         SetThreadExecutionState(ES_CONTINUOUS);
         ShowWindow(video,SW_HIDE);
         stats.clear();
+        sound.close();
         capture.close();
         render.reset();
         if (!closed) updateTitle();
@@ -267,6 +270,7 @@ struct App {
         if (FAILED(hr)) { error(hr,L"Формат недоступен"); return; }
         hr=render.open(video,layout,saved.view,portrait,saved.portraitTurn);
         if (FAILED(hr)) { error(hr,L"Ошибка Direct3D"); return; }
+        sound.start(path);
         render.setFilter(saved.filter);
         updateTitle();
         lastFrame=lastStats=GetTickCount64();

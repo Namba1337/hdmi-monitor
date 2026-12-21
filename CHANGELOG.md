@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+
+- Added automatic audio preview for USB cards with a matching Windows audio input. Playback follows the default output and uses the Windows volume mixer.
+- Audio retries independently when a device is unavailable. Video continues without audio. No new controls or INI settings are required.
+
 ## 1.3.0
 
 - Added the three filters from the owner-tested experimental build. Press 1 for Original, 2 for Text or 3 for Sharp. T switches between Original and Text.
