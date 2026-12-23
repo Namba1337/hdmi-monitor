@@ -248,7 +248,17 @@ HRESULT checkPreview() {
     RUN(makeSample({81,81,81,81,81,81,81,81,90,240,90,240},&frame.sample));
     app.receive(frame);
     REQUIRE(app.visible && IsWindowVisible(app.video));
+    const UINT videoSerial=app.serial;
+    REQUIRE(IsWindowVisible(app.buttons[soundId]) && IsWindowEnabled(app.buttons[soundId]));
+    for (bool enabled : {false,true,false,true}) {
+        SendMessageW(h,WM_COMMAND,MAKEWPARAM(soundId,BN_CLICKED),0);
+        REQUIRE(app.saved.audioEnabled==enabled && app.serial==videoSerial && app.visible && app.active);
+        app.receive(frame);
+        REQUIRE(app.serial==videoSerial && app.visible && !app.sound.playing());
+    }
+    puts("PASS sound button cycles preserve the synthetic video session");
     app.command(fullId);
+    REQUIRE(!IsWindowVisible(app.buttons[soundId]));
     REQUIRE(app.full && !IsWindowVisible(app.buttons[deviceId]));
     const auto session=app.serial;
     for (auto filter : {Filter::Text,Filter::Sharp,Filter::Original}) {
@@ -318,6 +328,21 @@ HRESULT tests(HWND hwnd, const wchar_t* file) {
         REQUIRE(settings.save());
         Settings restored;
         restored.load();
+        REQUIRE(restored.audioEnabled);
+        settings.audioEnabled=false;
+        REQUIRE(settings.save());
+        restored.load();
+        REQUIRE(!restored.audioEnabled);
+        for (auto value : {L"0bad",L"-1",L"1",L"2"}) {
+            REQUIRE(WritePrivateProfileStringW(L"Audio",L"Enabled",value,settings.file.c_str()));
+            restored.load();
+            REQUIRE(restored.audioEnabled);
+        }
+        REQUIRE(WritePrivateProfileStringW(L"Audio",L"Enabled",nullptr,settings.file.c_str()));
+        restored.load();
+        REQUIRE(restored.audioEnabled);
+        settings.audioEnabled=true;
+        puts("PASS saved audio preference, invalid values and pre-1.4.1 INI");
         REQUIRE(restored.path==settings.path && restored.mode==settings.mode && restored.play && restored.fullscreen);
         REQUIRE(restored.view==View::Desktop && restored.portraitTurn==2);
         REQUIRE(WritePrivateProfileStringW(L"Video",L"Filter",nullptr,settings.file.c_str()));

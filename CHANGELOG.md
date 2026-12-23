@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- Added a touch-friendly audio toggle and the A shortcut. The viewer remembers the choice and closes both audio streams when disabled. Video continues in the same session.
+- Added a low-pass filter and 2:1 conversion for 96 kHz mono float capture with 48 kHz mono or stereo playback. Other formats keep Windows conversion.
+- Copy tightly packed video planes in one operation. Skip the black clear when the image fills the entire target.
+
 ## 1.4.0
 
 - Added automatic audio preview for USB cards with a matching Windows audio input. Playback follows the default output and uses the Windows volume mixer.

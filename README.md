@@ -2,7 +2,7 @@
 
 Turn a Windows laptop or tablet into a display for another computer using a USB HDMI capture card. HDMI Monitor is a portable viewer for Windows 10 x86. It runs offline and needs no installer.
 
-**[Download HDMI Monitor 1.4.0 for Windows x86](https://github.com/Namba1337/hdmi-monitor/releases/download/v1.4.0/HDMIMonitor.exe)** · [Release notes](https://github.com/Namba1337/hdmi-monitor/releases/tag/v1.4.0) · [Build from source](BUILD.md)
+**[Download HDMI Monitor 1.4.1 for Windows x86](https://github.com/Namba1337/hdmi-monitor/releases/download/v1.4.1/HDMIMonitor.exe)** · [Release notes](https://github.com/Namba1337/hdmi-monitor/releases/tag/v1.4.1) · [Build from source](BUILD.md)
 
 ## Quick start
 
@@ -17,6 +17,8 @@ The viewer requires a capture device accessible through Windows Media Foundation
 ## Audio preview
 
 Select HDMI as the audio output on the source computer. Starting the preview plays the card's audio through the default Windows output on the viewing laptop. Use **Windows Volume Mixer → HDMI Monitor** for volume and mute. Space stops both streams. No audio files are saved.
+
+In the 1.4.1 preview, tap **Звук** or press **A** to stop or restart audio while video continues. Double-tap the picture to leave full screen and reach the toolbar. **Звук выкл** releases both audio streams. **Звук вкл** enables audio, and **Звук …** means playback has not started yet. Windows may show the microphone indicator while the USB audio input is open.
 
 The viewer matches the selected USB video device to an active audio input in the same Windows device container. It never falls back to the default microphone. If you select a USB webcam with its own microphone, that microphone can be the matching input. Use headphones to avoid feedback.
 
@@ -59,6 +61,7 @@ If the capture card delivers the portrait desktop sideways, press **R** in 10:16
 | Z | Toggle full frame and desktop without restarting capture |
 | R | Correct sideways video in portrait desktop mode |
 | Space | Stop or start the preview |
+| A / Звук (1.4.1) | Toggle audio capture and playback independently of video |
 | F5 | Refresh devices and restart active capture |
 | F11 / double-click | Toggle full screen |
 | Esc / right-click in full screen | Return to the window |
@@ -69,6 +72,7 @@ If the capture card delivers the portrait desktop sideways, press **R** in 10:16
 - Settings are stored in `HDMIMonitor.ini` beside the executable. Closing the app during preview enables automatic reopening of that device. Stop the preview first to disable this. To reset settings, close the app and delete the INI.
 - To upgrade from v1.2.0 or v1.3.0, close the viewer and replace only `HDMIMonitor.exe`. Keep `HDMIMonitor.ini` to retain your settings. Audio starts automatically with the preview when a matching input is available.
 - The app saves the selected filter in the INI's `[Video]` section as `Filter=1`, `2` or `3`. Missing or invalid values default to Original. The retired `View=2` maps to desktop mode. Missing or unknown view values select full frame.
+- In 1.4.1, the `[Audio]` section stores `Enabled=0` for off and `Enabled=1` for on. Existing settings without this key keep audio enabled. The setting applies to all selected devices and survives a restart or USB reconnection.
 - When the USB device disappears, the viewer clears the preview and waits for the same device identifier. If needed, press F5 or select the card again. Disconnecting only the HDMI cable may leave the card sending black frames.
 - If access is denied, check Windows camera permissions for desktop apps. The CPU indicator means Direct3D is using the WARP software renderer.
 

@@ -8,6 +8,7 @@ namespace {
 constexpr COLORREF canvas = RGB(13, 18, 26), bar = RGB(23, 31, 43), button = RGB(36, 47, 62),
     ink = RGB(237, 243, 249), muted = RGB(161, 179, 197), accent = RGB(85, 223, 195);
 constexpr int deviceId = 1, modeId = 2, playId = 3, refreshId = 4, fullId = 5, viewId = 6, actionId = 7;
+constexpr int soundId = 8;
 constexpr UINT retryTimer = 1, statsTimer = 2, cursorTimer = 3;
 constexpr DWORD normalStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 constexpr UINT initMessage = WM_APP + 2;
@@ -46,7 +47,7 @@ wstring escape(const wstring& value) {
 }
 
 struct App {
-    HWND window{}, video{}, buttons[actionId+1]{};
+    HWND window{}, video{}, buttons[soundId+1]{};
     HFONT body{}, strong{}, heading{}, icons{}, largeIcon{};
     HDEVNOTIFY notice{};
     WINDOWPLACEMENT placement{sizeof(placement)};
@@ -56,6 +57,7 @@ struct App {
     ULONGLONG lastFrame{}, lastStats{}, lastRetry{};
     Capture capture;
     audio::Monitor sound;
+    bool playingAudio{};
     Renderer render;
     vector<Device> devices;
     vector<Mode> modes;
@@ -74,8 +76,8 @@ struct App {
         icons = font(17,false,true); largeIcon = font(38,false,true);
         video = CreateWindowW(L"HDMIPreview",L"",WS_CHILD,0,0,1,1,window,nullptr,GetModuleHandleW(nullptr),nullptr);
         const wchar_t* names[] = {L"",L"Устройство (D)",L"Формат (M)",L"Пуск / Стоп",L"Обновить (F5)",
-                                  L"Во весь экран (F11)",L"Масштаб (Z)",L"Выбрать устройство"};
-        for (int i=1; i<=actionId; ++i) {
+                                  L"Во весь экран (F11)",L"Масштаб (Z)",L"Выбрать устройство",L"Звук (A)"};
+        for (int i=1; i<=soundId; ++i) {
             buttons[i] = CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,
                 0,0,1,1,window,reinterpret_cast<HMENU>(INT_PTR(i)),GetModuleHandleW(nullptr),nullptr);
         }
@@ -98,11 +100,11 @@ struct App {
         const int w = r.right, h = r.bottom, top = header(), mid = (h+top)/2;
         if (!w || !h) return;
         MoveWindow(video,0,top,w,std::max(1,h-top),TRUE);
-        const int fixed = px(12+8+8+120+8+78+8+40+8+40+12+88);
+        const int fixed = px(12+8+8+120+8+110+8+78+8+40+8+40+12+88);
         const int avail = std::max(px(120),w-fixed);
         int x = px(12), modeWidth = std::min(px(300),avail * 57 / 100);
-        int widths[] = {0,avail-modeWidth,modeWidth,px(78),px(40),px(40),px(120)};
-        for (int i : {deviceId,modeId,viewId,playId,refreshId,fullId}) {
+        int widths[] = {0,avail-modeWidth,modeWidth,px(78),px(40),px(40),px(120),0,px(110)};
+        for (int i : {deviceId,modeId,viewId,soundId,playId,refreshId,fullId}) {
             if (i==playId) x += px(88);
             MoveWindow(buttons[i],x,px(11),widths[i],px(40),FALSE);
             ShowWindow(buttons[i],full ? SW_HIDE : SW_SHOWNA);
@@ -154,6 +156,9 @@ struct App {
         } else if (id==actionId) {
             label(d.hDC,r,devices.empty() ? L"Обновить список" :
                 current()<0 ? L"Выбрать устройство" : L"Начать просмотр",strong,canvas);
+        } else if (id==soundId) {
+            label(d.hDC,r,!saved.audioEnabled ? L"Звук выкл" :
+                  active && !playingAudio ? L"Звук …" : L"Звук вкл",strong,playingAudio ? accent : color);
         } else if (id==playId) {
             label(d.hDC,r,active ? L"Стоп" : L"Пуск",strong,color);
         } else label(d.hDC,r,id==refreshId ? L"\uE72C" : L"\uE740",icons,color);
@@ -229,6 +234,7 @@ struct App {
         ShowWindow(video,SW_HIDE);
         stats.clear();
         sound.close();
+        playingAudio=false;
         capture.close();
         render.reset();
         if (!closed) updateTitle();
@@ -270,7 +276,7 @@ struct App {
         if (FAILED(hr)) { error(hr,L"Формат недоступен"); return; }
         hr=render.open(video,layout,saved.view,portrait,saved.portraitTurn);
         if (FAILED(hr)) { error(hr,L"Ошибка Direct3D"); return; }
-        sound.start(path);
+        if (saved.audioEnabled) sound.start(path);
         render.setFilter(saved.filter);
         updateTitle();
         lastFrame=lastStats=GetTickCount64();
@@ -353,6 +359,10 @@ struct App {
         if (now<=lastStats) return;
         stats=(render.warp ? L"CPU " : L"") + std::to_wstring((count*1000ull+(now-lastStats)/2)/(now-lastStats)) + L" fps";
         count=0; lastStats=now;
+        if (playingAudio!=sound.playing()) {
+            playingAudio=sound.playing();
+            InvalidateRect(buttons[soundId],nullptr,FALSE);
+        }
         if (!full) {
             RECT r{};
             GetClientRect(window,&r);
@@ -440,6 +450,14 @@ struct App {
         case deviceId: select(true); break;
         case modeId: select(false); break;
         case viewId: selectView(); break;
+        case soundId:
+            saved.audioEnabled=!saved.audioEnabled;
+            if (active && saved.audioEnabled) sound.start(path);
+            else sound.close();
+            playingAudio=false;
+            InvalidateRect(buttons[soundId],nullptr,FALSE);
+            storeSettings();
+            break;
         case playId:
             if (active) stop();
             else if (current()>=0) begin();
@@ -585,6 +603,7 @@ int run(HINSTANCE instance, int show) {
             case VK_F5: id=refreshId; break;
             case 'D': id=deviceId; break;
             case 'M': id=modeId; break;
+            case 'A': id=soundId; break;
             case 'T':
             case '1':
             case '2':

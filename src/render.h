@@ -67,8 +67,13 @@ struct Plane {
             std::max(offset, end) + bytes > f.length) return MF_E_BUFFERTOOSMALL;
         D3D11_MAPPED_SUBRESOURCE mapped{};
         CHECK_HR(ctx->Map(texture.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-        for (UINT y = 0; y < height; ++y, offset += stride)
-            memcpy(static_cast<BYTE*>(mapped.pData) + y * mapped.RowPitch, f.data + size_t(offset), bytes);
+        // A tightly packed plane can be copied without traversing rows individually.
+        if (stride == LONG(bytes) && mapped.RowPitch == bytes) {
+            memcpy(mapped.pData, f.data + size_t(offset), size_t(bytes) * height);
+        } else {
+            for (UINT y = 0; y < height; ++y, offset += stride)
+                memcpy(static_cast<BYTE*>(mapped.pData) + y * mapped.RowPitch, f.data + size_t(offset), bytes);
+        }
         ctx->Unmap(texture.Get(), 0);
         return S_OK;
     }
@@ -246,9 +251,12 @@ public:
         if (!ready) return S_FALSE;
         HRESULT hr = resize();
         if (hr != S_OK) return hr;
-        const float black[4]{0, 0, 0, 1};
-        ctx->ClearRenderTargetView(target.Get(), black);
         RECT r = fit(width, height, aspect);
+        // The opaque triangle already overwrites the entire viewport.
+        if (r.left || r.top || r.right != LONG(width) || r.bottom != LONG(height)) {
+            const float black[4]{0, 0, 0, 1};
+            ctx->ClearRenderTargetView(target.Get(), black);
+        }
         D3D11_VIEWPORT vp{float(r.left), float(r.top), float(r.right-r.left), float(r.bottom-r.top), 0, 1};
         ctx->RSSetViewports(1, &vp);
         ctx->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);

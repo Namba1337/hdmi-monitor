@@ -61,12 +61,20 @@ foreach ($state in 'first','restored','legacy','missing') {
         $window = $process.MainWindowHandle
         if (!$window.ToInt64()) {throw 'No main window'}
         Confirm-Window $false
+        $sound = [MonitorTest]::GetDlgItem($window,8)
+        if (!$sound.ToInt64() -or ![MonitorTest]::IsWindowVisible($sound)) {throw 'Sound button missing'}
         if ([MonitorTest]::IsWindowEnabled([MonitorTest]::GetDlgItem($window,3))) {throw 'Unexpected selection'}
         if ($state -eq 'restored') { Confirm-Filter 3 } else { Confirm-Filter 1 }
         Save-TestWindow $state
+        if ($state -eq 'first') {
+            if (![MonitorTest]::PostMessage($window,273,[IntPtr]8,[IntPtr]::Zero)) { throw 'Audio click failed' }
+            Start-Sleep -Milliseconds 400
+        }
         Send-TestKey 116
         Send-TestKey 122
         Confirm-Window $true
+        if ([MonitorTest]::IsWindowVisible($sound)) {throw 'Sound button in fullscreen'}
+        if ($state -eq 'restored') { Send-TestKey 65 }
         Send-TestKey 49
         Confirm-Filter 1
         Send-TestKey 84
@@ -78,6 +86,10 @@ foreach ($state in 'first','restored','legacy','missing') {
         Send-TestKey 51
         Confirm-Filter 3
         Send-TestKey 90
+        $enabled=if ($state -eq 'first') {0} else {1}
+        if (!(Select-String -LiteralPath "$folder\HDMIMonitor.ini" -Pattern "^Enabled=$enabled$" -Quiet)) {
+            throw "Unexpected saved sound preference in $state"
+        }
         if (!(Select-String -LiteralPath "$folder\HDMIMonitor.ini" -Pattern '^Filter=3$' -Quiet)) {
             throw 'Filter lost on view change'
         }
