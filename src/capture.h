@@ -1,6 +1,20 @@
 #pragma once
 #include "video.h"
+#include <d3d11.h>
+#include <mftransform.h>
 #include <mutex>
+
+inline bool hasHardwareMjpeg() {
+    MFT_REGISTER_TYPE_INFO in{MFMediaType_Video, MFVideoFormat_MJPG};
+    IMFActivate** arr{};
+    UINT32 count{};
+    if (FAILED(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER,
+        MFT_ENUM_FLAG_SORTANDFILTER | MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_ASYNCMFT,
+        &in, nullptr, &arr, &count))) return false;
+    for (UINT32 i = 0; i < count; ++i) arr[i]->Release();
+    CoTaskMemFree(arr);
+    return count > 0;
+}
 
 struct Device { wstring name, path; };
 
@@ -130,28 +144,66 @@ class Capture {
     ComPtr<IMFMediaSource> source;
     ComPtr<IMFSourceReader> reader;
     ComPtr<Receiver> callback;
+    ComPtr<IMFDXGIDeviceManager> dxgiManager;
+    UINT resetToken{};
+    bool hwEnabled{};
+    bool hwActive{};
+    bool activeFull{};
+    bool activeBt709{};
+    Mode activeMode;
 public:
     ~Capture() { close(); }
+    bool isHwAttempt() const { return hwActive; }
+    bool matchesActive() { return activeMode.kind ? matches(activeMode) : true; }
     void close() {
         if (callback) callback->stop(); // Break the callback/reader reference cycle first.
         reader.Reset();
         if (source) source->Shutdown();
         source.Reset();
         callback.Reset();
+        dxgiManager.Reset();
+        resetToken = 0;
+        hwEnabled = hwActive = activeFull = activeBt709 = false;
+        activeMode = {};
     }
     Update take() { return callback->take(); }
     HRESULT layout(Layout& out) {
         ComPtr<IMFMediaType> type;
         CHECK_HR(reader->GetCurrentMediaType(streamId, &type));
-        return out.read(type.Get());
+        CHECK_HR(out.read(type.Get()));
+        if (hwActive && activeMode.kind) {
+            // Intel HW M-JPEG MFT pads 1080p NV12 to 1088 rows with neutral gray (Y=128)
+            // without setting MF_MT_MINIMUM_DISPLAY_APERTURE, and may omit range/matrix tags.
+            if (out.w >= activeMode.w && out.w <= activeMode.w + 16 &&
+                out.h >= activeMode.h && out.h <= activeMode.h + 16 &&
+                (out.w != activeMode.w || out.h != activeMode.h)) {
+                out.bufH = out.h;
+                out.w = activeMode.w;
+                out.h = activeMode.h;
+                out.aspect = double(out.w) / out.h;
+            }
+            UINT32 v{};
+            if (FAILED(type->GetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, &v))) out.full = activeFull;
+            if (FAILED(type->GetUINT32(MF_MT_YUV_MATRIX, &v))) out.bt709 = activeBt709;
+        }
+        return S_OK;
     }
-    HRESULT open(const wstring& path, vector<Mode>& modes) {
+    HRESULT open(const wstring& path, vector<Mode>& modes, ID3D11Device* d3dDevice = nullptr, bool preferHw = false) {
         close();
         ComPtr<IMFAttributes> attrs, options;
         CHECK_HR(deviceAttributes(&attrs));
         CHECK_HR(attrs->SetString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, path.c_str()));
         CHECK_HR(MFCreateDeviceSource(attrs.Get(), &source));
-        CHECK_HR(settings(&options));
+        if (preferHw && d3dDevice && hasHardwareMjpeg()) {
+            if (SUCCEEDED(MFCreateDXGIDeviceManager(&resetToken, &dxgiManager)) &&
+                SUCCEEDED(dxgiManager->ResetDevice(d3dDevice, resetToken))) {
+                hwEnabled = true;
+            } else {
+                dxgiManager.Reset();
+                resetToken = 0;
+            }
+        }
+        CHECK_HR(settings(&options, hwEnabled ? dxgiManager.Get() : nullptr));
         CHECK_HR(MFCreateSourceReaderFromMediaSource(source.Get(), options.Get(), &reader));
         return listModes(modes);
     }
@@ -176,7 +228,29 @@ public:
             !actual.den || !actual.num) return true;
         return std::abs(actual.fps() - requested.fps()) < 0.001;
     }
+    HRESULT start(const vector<Mode>& modes, const Mode& requested, HWND hwnd, UINT generation, Layout& out) {
+        const Mode* use = &requested;
+        hwActive = false;
+        if (hwEnabled && requested.kind->format == Format::MJPG) {
+            hwActive = true;
+        } else if (hwEnabled && requested.kind->format == Format::NV12) {
+            for (const auto& candidate : modes) {
+                if (candidate.kind->format == Format::MJPG &&
+                    candidate.w == requested.w && candidate.h == requested.h &&
+                    candidate.num == requested.num && candidate.den == requested.den) {
+                    use = &candidate;
+                    hwActive = true;
+                    break;
+                }
+            }
+        }
+        return start(*use, hwnd, generation, out);
+    }
     HRESULT start(const Mode& m, HWND hwnd, UINT generation, Layout& out) {
+        activeMode = m;
+        activeFull = MFGetAttributeUINT32(m.type.Get(), MF_MT_VIDEO_NOMINAL_RANGE, 0) == MFNominalRange_0_255;
+        activeBt709 = MFGetAttributeUINT32(m.type.Get(), MF_MT_YUV_MATRIX,
+            m.h >= 720 ? MFVideoTransferMatrix_BT709 : MFVideoTransferMatrix_BT601) == MFVideoTransferMatrix_BT709;
         ComPtr<IMFSourceReaderEx> ex;
         DWORD flags{};
         if (FAILED(reader.As(&ex)) || FAILED(ex->SetNativeMediaType(streamId, m.type.Get(), &flags))) {
@@ -190,6 +264,10 @@ public:
                 CHECK_HR(MFCreateMediaType(&decoded));
                 CHECK_HR(decoded->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
                 CHECK_HR(decoded->SetGUID(MF_MT_SUBTYPE, id));
+                if (hwEnabled) {
+                    MFSetAttributeSize(decoded.Get(), MF_MT_FRAME_SIZE, m.w, m.h);
+                    MFSetAttributeRatio(decoded.Get(), MF_MT_FRAME_RATE, m.num, m.den);
+                }
                 hr = reader->SetCurrentMediaType(streamId, nullptr, decoded.Get());
                 if (SUCCEEDED(hr) && matches(m)) break;
                 if (SUCCEEDED(hr)) {
@@ -206,11 +284,15 @@ public:
         return callback->start(hwnd, generation, reader.Get());
     }
 private:
-    HRESULT settings(IMFAttributes** out) {
+    HRESULT settings(IMFAttributes** out, IMFDXGIDeviceManager* d3d = nullptr) {
         callback = Microsoft::WRL::Make<Receiver>();
         if (!callback) return E_OUTOFMEMORY;
-        CHECK_HR(MFCreateAttributes(out, 2));
+        CHECK_HR(MFCreateAttributes(out, d3d ? 4 : 2));
         CHECK_HR((*out)->SetUINT32(MF_LOW_LATENCY, TRUE));
+        if (d3d) {
+            CHECK_HR((*out)->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE));
+            CHECK_HR((*out)->SetUnknown(MF_SOURCE_READER_D3D_MANAGER, d3d));
+        }
         return (*out)->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, callback.Get());
     }
     HRESULT listModes(vector<Mode>& modes) {

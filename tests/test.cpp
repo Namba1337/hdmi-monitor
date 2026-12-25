@@ -6,6 +6,8 @@
 #define RUN(x) do { const HRESULT code = (x); if (FAILED(code)) { printf("FAIL line %d: %s -> %08lX\n", __LINE__, #x, code); return code; } } while (0)
 
 struct Probe {
+    static ID3D11Device* device(Renderer& r) { return r.device.Get(); }
+    static ID3D11DeviceContext* context(Renderer& r) { return r.ctx.Get(); }
     template<class Check>
     static HRESULT inspect(Renderer& r, Check check) {
         ComPtr<ID3D11Texture2D> back, staging;
@@ -107,6 +109,31 @@ HRESULT checkRender(HWND hwnd) {
         RUN(makeSample(bytes,&s));
         REQUIRE(r.upload(s.Get()) == MF_E_BUFFERTOOSMALL);
     }
+    // Padded NV12 with no padding after the final UV row. A truncated update
+    // must not replace the luma of the previously uploaded frame.
+    RUN(r.configure({Format::NV12,4,4,8,1,false,false}));
+    vector<BYTE> padded(44,0);
+    for (size_t y=0;y<4;++y) std::fill_n(padded.begin()+y*8,4,BYTE(81));
+    for (size_t y=4;y<6;++y) {
+        padded[y*8]=padded[y*8+2]=90;
+        padded[y*8+1]=padded[y*8+3]=240;
+    }
+    ComPtr<IMFSample> sample;
+    RUN(makeSample(padded,&sample));
+    RUN(r.upload(sample.Get()));
+    sample.Reset();
+    std::fill_n(padded.begin(),32,BYTE(16));
+    padded.pop_back();
+    RUN(makeSample(padded,&sample));
+    REQUIRE(r.upload(sample.Get())==MF_E_BUFFERTOOSMALL);
+    RUN(r.draw());
+    RUN(Probe::pixel(r,80,100,255,0,0));
+    padded.push_back(240);
+    RUN(makeSample(padded,&sample));
+    RUN(r.upload(sample.Get()));
+    RUN(r.draw());
+    RUN(Probe::pixel(r,80,100,179,0,0));
+    puts("PASS padded NV12, last UV byte, retained frame and replacement");
     r.reset();
     puts("PASS six pixel formats, orientation, padding, bars, short buffers");
     return S_OK;
@@ -298,6 +325,67 @@ HRESULT checkPreview() {
     return S_OK;
 }
 
+HRESULT checkDxgiNv12(HWND hwnd) {
+    REQUIRE(SetWindowPos(hwnd,nullptr,0,0,320,180,SWP_NOZORDER|SWP_NOACTIVATE));
+    Renderer r;
+    RUN(r.initDevice(hwnd));
+    if (r.warp) { puts("SKIP DXGI NV12 test on WARP"); return S_OK; }
+    Layout l{Format::NV12,1920,1080,1920,16./9,false,true,1088};
+    RUN(r.configure(l));
+    RUN(r.setView(View::Whole,false,0));
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width=1920; td.Height=1088; td.MipLevels=1; td.ArraySize=2;
+    td.Format=DXGI_FORMAT_NV12; td.SampleDesc.Count=1;
+    td.Usage=D3D11_USAGE_DEFAULT; td.BindFlags=D3D11_BIND_DECODER;
+    ComPtr<ID3D11Texture2D> gpuTex, stageTex;
+    if (FAILED(Probe::device(r)->CreateTexture2D(&td,nullptr,&gpuTex))) {
+        td.BindFlags=0;
+        RUN(Probe::device(r)->CreateTexture2D(&td,nullptr,&gpuTex));
+    }
+    td.ArraySize=1; td.Usage=D3D11_USAGE_STAGING; td.BindFlags=0; td.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    RUN(Probe::device(r)->CreateTexture2D(&td,nullptr,&stageTex));
+    D3D11_MAPPED_SUBRESOURCE map{};
+    RUN(Probe::context(r)->Map(stageTex.Get(),0,D3D11_MAP_WRITE,0,&map));
+    // Rows 1080..1087 hold neutral gray (Y=128) like Intel HW M-JPEG MFT padding and must be cropped out.
+    for (UINT y=0; y<1088; ++y)
+        memset(static_cast<BYTE*>(map.pData)+size_t(y)*map.RowPitch, y<540 ? 173 : y<1080 ? 63 : 128, 1920);
+    BYTE* uv=static_cast<BYTE*>(map.pData)+size_t(1088)*map.RowPitch;
+    for (UINT y=0; y<544; ++y) {
+        BYTE* row=uv+size_t(y)*map.RowPitch;
+        for (UINT x=0; x<1920; x+=2) {
+            row[x]=y<270 ? 42 : y<540 ? 102 : 128;
+            row[x+1]=y<270 ? 26 : y<540 ? 240 : 128;
+        }
+    }
+    Probe::context(r)->Unmap(stageTex.Get(),0);
+    Probe::context(r)->CopySubresourceRegion(gpuTex.Get(),1,0,0,0,stageTex.Get(),0,nullptr);
+    ComPtr<IMFMediaBuffer> buf;
+    RUN(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D),gpuTex.Get(),1,FALSE,&buf));
+    ComPtr<IMFSample> sample;
+    RUN(MFCreateSample(&sample));
+    RUN(sample->AddBuffer(buf.Get()));
+    RUN(r.upload(sample.Get()));
+    REQUIRE(r.usingDxgi());
+    for (Filter f : {Filter::Original, Filter::Text, Filter::Sharp}) {
+        r.setFilter(f);
+        RUN(r.draw());
+        RUN(Probe::pixel(r,160,40,0,255,0));
+        RUN(Probe::pixel(r,160,178,255,0,0));
+    }
+    // Verify CPU fallback respects physical bufH=1088 and clears usingDxgi().
+    vector<BYTE> cpu(size_t(1920)*1088*3/2,128);
+    memset(cpu.data(),16,size_t(1920)*1080);
+    ComPtr<IMFSample> cs;
+    RUN(makeSample(cpu,&cs));
+    RUN(r.upload(cs.Get()));
+    REQUIRE(!r.usingDxgi());
+    RUN(r.draw());
+    RUN(Probe::pixel(r,160,90,0,0,0));
+    r.reset();
+    puts("PASS zero-copy DXGI NV12 1920x1088->1920x1080, all 3 filters, CPU bufH fallback");
+    return S_OK;
+}
+
 HRESULT tests(HWND hwnd, const wchar_t* file) {
     vector<Device> list;
     RUN(enumerate(list));
@@ -377,6 +465,7 @@ HRESULT tests(HWND hwnd, const wchar_t* file) {
         puts("PASS portable settings round trip");
     }
     RUN(checkRender(hwnd));
+    RUN(checkDxgiNv12(hwnd));
     RUN(checkDesktop(hwnd));
     RUN(checkText(hwnd));
     if (file) RUN(checkFile(hwnd,file));

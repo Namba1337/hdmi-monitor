@@ -2,7 +2,7 @@
 
 Turn a Windows laptop or tablet into a display for another computer using a USB HDMI capture card. HDMI Monitor is a portable viewer for Windows 10 x86. It runs offline and needs no installer.
 
-**[Download HDMI Monitor 1.4.1 for Windows x86](https://github.com/Namba1337/hdmi-monitor/releases/download/v1.4.1/HDMIMonitor.exe)** · [Release notes](https://github.com/Namba1337/hdmi-monitor/releases/tag/v1.4.1) · [Build from source](BUILD.md)
+**[Download HDMI Monitor 1.4.3 for Windows x86](https://github.com/Namba1337/hdmi-monitor/releases/download/v1.4.3/HDMIMonitor.exe)** · [Release notes](https://github.com/Namba1337/hdmi-monitor/releases/tag/v1.4.3) · [Build from source](BUILD.md)
 
 ## Quick start
 
@@ -78,9 +78,11 @@ If the capture card delivers the portrait desktop sideways, press **R** in 10:16
 
 ## Testing and latency
 
-The owner confirmed v1.2.0 in both orientations on a Lenovo Miix 320 and subsequently accepted the experimental filters and the v1.4.0 audio preview. The [automated checks](BUILD.md#automated-checks) cover rendering, filter selection, settings compatibility and audio handling. No numerical latency or resource measurements on the Lenovo are claimed.
+The owner confirmed v1.2.0 in both orientations on a Lenovo Miix 320 and subsequently accepted the experimental filters, the v1.4.0 audio preview and the v1.4.3 hardware M-JPEG decode path. The [automated checks](BUILD.md#automated-checks) cover rendering, zero-copy DXGI NV12 cropping (`1920 × 1088` → `1920 × 1080`), filter selection, settings compatibility and audio handling.
 
-The asynchronous Media Foundation reader keeps only the latest pending frame. Direct3D 11 handles scaling and color conversion. The fps indicator counts successful presentation calls. Actual delay also depends on the source, capture hardware, driver and display.
+On the owner's Lenovo Miix 320 (Intel Atom x5-Z8350, MS2109 USB 2.0 capture card, `1920 × 1080` at 30 fps, `Sharp`), software `FrameServer` decoding consumed ~18.5–24.2% CPU across 4 cores and could queue up to ~217–221 ms when falling below 30 fps. With `Intel Hardware M-JPEG Decoder MFT` enabled in 1.4.3, `FrameServer` CPU dropped to ~3.9% (`WS` 8 MB, `HW 30 fps`) and the driver-to-callback interval dropped to ~41 ms (measured in the diagnostic probe). These numbers are specific to that tablet and capture card.
+
+The asynchronous Media Foundation reader keeps only the latest pending frame. Direct3D 11 handles scaling, color conversion and zero-copy `NV12` sampling when a hardware M-JPEG decoder is active (`HW` beside the windowed fps counter). The fps indicator counts successful presentation calls. Actual delay also depends on the source, capture hardware, driver and display.
 
 To compare viewers, run them one at a time with the same input. Show a millisecond timer on the source and photograph both screens together. Compare several readings at startup and again after 10–15 minutes. Check CPU and memory in Task Manager.
 

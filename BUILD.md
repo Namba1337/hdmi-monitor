@@ -2,7 +2,7 @@
 
 ## Toolchain
 
-The v1.4.1 release was built with Visual Studio 2022 Build Tools 17.14, MSVC v143 x86/x64 **14.44.35207** and Windows SDK **10.0.26100.0**. In Visual Studio Installer, select Desktop development with C++ and include those components. The SDK supplies RC and FXC. End users only need the release EXE and Windows multimedia components.
+The v1.4.3 release was built with Visual Studio 2022 Build Tools 17.14, MSVC v143 x86/x64 **14.44.35207** and Windows SDK **10.0.26100.0**. In Visual Studio Installer, select Desktop development with C++ and include those components. The SDK supplies RC and FXC. End users only need the release EXE and Windows multimedia components.
 
 ## Release build
 
@@ -16,7 +16,7 @@ Get-FileHash .\release\HDMIMonitor.exe -Algorithm SHA256
 
 The script finds VS 2022 with vswhere, selects the x86 toolchain and SDK, compiles the shaders into headers and embeds the icon and version resource. It uses C++17, /O2, /MT, /W4, /WX, /MACHINE:X86 and /Brepro. Intermediate files go in `build\`. Use matching tool versions for binary comparisons.
 
-The **v1.4.1** executable is 234,496 bytes. Its SHA-256 is `84E7C19AAA5AC78FB1A51014877742C51833C2DB71A4994F49B3FC9B3368C7FB`.
+The **v1.4.3** executable is 239,616 bytes. Its SHA-256 is `F4F5A19DA27A4170BCF320FBA5B3BAA6F9C1D87396AC5FC3E5275217D3517056`.
 
 ## Automated checks
 
@@ -31,7 +31,7 @@ if ($LASTEXITCODE) { throw 'Smoke test failed' }
 
 The native tests enumerate devices without opening a camera or microphone. They check USB audio pairing by reading endpoint properties, reject a missing device, and simulate packet overflow, silence, output loss and device notifications. For an optional test of the default Windows output, set `$env:HDMI_TEST_SPEAKERS='1'` before the native test. It plays silence at 44.1 kHz mono and 48 kHz stereo without changing volume or mute.
 
-Video tests check mode selection, INI compatibility, six pixel formats, short buffers and simulated device loss. Direct3D readback checks a one-pixel perimeter, an orientation marker and a square, then verifies the return to full frame.
+Video tests check mode selection, INI compatibility, six pixel formats, short buffers, padded NV12 with last-byte UV validation, zero-copy DXGI `NV12` cropping (`1920 × 1088` → `1920 × 1080`, `ArraySize=2`, all three filters, CPU `bufH` fallback) and simulated device loss. Direct3D readback checks a one-pixel perimeter, an orientation marker and a square, then verifies the return to full frame.
 
 The 1.4.1 tests check audio toggling without a video restart, saved preferences, legacy INI files, and the 96 to 48 kHz mono conversion. Synthetic signals exercise selected tones through 20 kHz, alias rejection from 28 kHz up, odd packet boundaries and the transition to silence. The optional speaker test also sends a 96 kHz mono silent stream. Confirm the result on the actual device separately.
 

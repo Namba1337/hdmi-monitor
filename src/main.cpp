@@ -268,13 +268,24 @@ struct App {
         active=true;
         arrange();
         UpdateWindow(window);
-        HRESULT hr=capture.open(path,modes);
+        HRESULT hr=render.initDevice(video);
+        if (FAILED(hr)) { error(hr,L"Ошибка Direct3D"); return; }
+        hr=capture.open(path,modes,render.rawDevice(),true);
         if (FAILED(hr)) { modes.clear(); error(hr,L"Не удалось открыть устройство"); return; }
         selected=chooseMode(modes,key);
         Layout layout{};
-        hr=capture.start(modes[selected],window,serial,layout);
+        hr=capture.start(modes,modes[selected],window,serial,layout);
+        if (FAILED(hr) && capture.isHwAttempt()) {
+            const wstring savedKey=modes[selected].key();
+            hr=capture.open(path,modes,nullptr,false);
+            if (SUCCEEDED(hr)) {
+                selected=chooseMode(modes,savedKey);
+                hr=capture.start(modes[selected],window,serial,layout);
+            }
+        }
         if (FAILED(hr)) { error(hr,L"Формат недоступен"); return; }
-        hr=render.open(video,layout,saved.view,portrait,saved.portraitTurn);
+        hr=render.configure(layout);
+        if (SUCCEEDED(hr)) hr=render.setView(saved.view,portrait,saved.portraitTurn);
         if (FAILED(hr)) { error(hr,L"Ошибка Direct3D"); return; }
         if (saved.audioEnabled) sound.start(path);
         render.setFilter(saved.filter);
@@ -325,7 +336,7 @@ struct App {
         if (u.changed) {
             Layout l{};
             HRESULT hr=capture.layout(l);
-            if (SUCCEEDED(hr) && !capture.matches(modes[selected])) hr=MF_E_INVALIDMEDIATYPE;
+            if (SUCCEEDED(hr) && !capture.matchesActive()) hr=MF_E_INVALIDMEDIATYPE;
             if (SUCCEEDED(hr)) hr=render.configure(l);
             if (FAILED(hr)) { u.sample.Reset(); error(hr,L"Формат изменился"); return; }
             render.setFilter(saved.filter);
@@ -357,7 +368,7 @@ struct App {
             return;
         }
         if (now<=lastStats) return;
-        stats=(render.warp ? L"CPU " : L"") + std::to_wstring((count*1000ull+(now-lastStats)/2)/(now-lastStats)) + L" fps";
+        stats=(render.warp ? L"CPU " : render.usingDxgi() ? L"HW " : L"") + std::to_wstring((count*1000ull+(now-lastStats)/2)/(now-lastStats)) + L" fps";
         count=0; lastStats=now;
         if (playingAudio!=sound.playing()) {
             playingAudio=sound.playing();

@@ -89,6 +89,7 @@ struct Layout {
     LONG stride{};
     double aspect{};
     bool full{}, bt709{};
+    UINT bufH{}; // Physical height when a hardware decoder pads NV12 vertically (e.g. 1088 for 1080).
 
     HRESULT read(IMFMediaType* type) {
         Mode m;

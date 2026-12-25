@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.3
+
+- Enabled hardware M-JPEG decoding via `IMFDXGIDeviceManager` and `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` when a hardware M-JPEG decoder MFT is available (for example Intel Hardware M-JPEG Decoder MFT). Matching `NV12` selections transparently use the native `MJPG` stream while keeping the saved INI value compatible with 1.4.1, and fall back to the standard path if hardware decode fails.
+- Added zero-copy GPU `CopySubresourceRegion` into a `DXGI_FORMAT_NV12` texture sampled via `R8_UNORM` and `R8G8_UNORM` SRVs, preserving Original, Text and Sharp filters with no CPU round-trip. Falls back cleanly to CPU upload when needed.
+- Cropped 16-pixel macroblock padding added by hardware decoders (e.g. `1920 × 1088` → `1920 × 1080`) without `MF_MT_MINIMUM_DISPLAY_APERTURE`, preserved native `full/bt709` color tags when omitted on media-type change, and accounted for physical `bufH` in the CPU UV-offset fallback.
+- Used `UpdateSubresource` for hardware-D3D11 NV12 uploads (carried over from the unpublished 1.4.2 latency experiment) and validated the last UV row before replacing either plane.
+- Added an `HW` prefix to the windowed fps indicator while zero-copy DXGI frames are active.
+
 ## 1.4.1
 
 - Added a touch-friendly audio toggle and the A shortcut. The viewer remembers the choice and closes both audio streams when disabled. Video continues in the same session.

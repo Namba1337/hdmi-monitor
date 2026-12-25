@@ -1,6 +1,7 @@
 #pragma once
 #include "video.h"
 #include <d3d11.h>
+#include <d3d10.h>
 #include <dxgi1_3.h>
 #include "vs.h"
 #include "ps.h"
@@ -47,7 +48,8 @@ struct Plane {
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11ShaderResourceView> view;
     UINT bytes{}, height{};
-    HRESULT create(ID3D11Device* device, UINT w, UINT h, UINT channels) {
+    bool useUpdate{};
+    HRESULT create(ID3D11Device* device, UINT w, UINT h, UINT channels, bool preferUpdate = false) {
         height = h;
         bytes = w * channels;
         D3D11_TEXTURE2D_DESC desc{};
@@ -55,16 +57,26 @@ struct Plane {
         desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
         desc.Format = channels == 1 ? DXGI_FORMAT_R8_UNORM :
                       channels == 2 ? DXGI_FORMAT_R8G8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
-        desc.Usage = D3D11_USAGE_DYNAMIC;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &texture));
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        useUpdate = preferUpdate && SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture));
+        if (!useUpdate) {
+            desc.Usage = D3D11_USAGE_DYNAMIC;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            CHECK_HR(device->CreateTexture2D(&desc, nullptr, &texture));
+        }
         return device->CreateShaderResourceView(texture.Get(), nullptr, &view);
     }
     HRESULT upload(ID3D11DeviceContext* ctx, const LockedFrame& f, int64_t offset, LONG stride) {
         const int64_t end = offset + int64_t(stride) * (height - 1);
         if (std::abs(int64_t(stride)) < bytes || std::min(offset, end) < 0 ||
             std::max(offset, end) + bytes > f.length) return MF_E_BUFFERTOOSMALL;
+        if (useUpdate) {
+            // NV12 has a positive pitch. The driver takes its own copy before return.
+            if (stride <= 0) return MF_E_INVALIDMEDIATYPE;
+            ctx->UpdateSubresource(texture.Get(), 0, nullptr, f.data + size_t(offset), UINT(stride), 0);
+            return S_OK;
+        }
         D3D11_MAPPED_SUBRESOURCE mapped{};
         CHECK_HR(ctx->Map(texture.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
         // A tightly packed plane can be copied without traversing rows individually.
@@ -91,6 +103,10 @@ class Renderer {
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11Buffer> params;
     Plane planes[3];
+    ComPtr<ID3D11Texture2D> nv12Tex;
+    ComPtr<ID3D11ShaderResourceView> nv12Views[2];
+    bool dxgiActive{};
+    bool dxgiCopyDisabled{};
     Layout layout{};
     View view{};
     bool portrait{};
@@ -100,12 +116,71 @@ class Renderer {
     UINT width{}, height{};
     bool ready{};
 
+    HRESULT ensureNv12CopyTarget() {
+        if (nv12Tex) return S_OK;
+        if (dxgiCopyDisabled || warp || layout.format != Format::NV12 || (layout.w & 1) || (layout.h & 1))
+            return E_NOTIMPL;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = layout.w;
+        desc.Height = layout.h;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_NV12;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr = device->CreateTexture2D(&desc, nullptr, &nv12Tex);
+        if (FAILED(hr)) { dxgiCopyDisabled = true; nv12Tex.Reset(); return hr; }
+        D3D11_SHADER_RESOURCE_VIEW_DESC yDesc{};
+        yDesc.Format = DXGI_FORMAT_R8_UNORM;
+        yDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        yDesc.Texture2D.MipLevels = 1;
+        hr = device->CreateShaderResourceView(nv12Tex.Get(), &yDesc, &nv12Views[0]);
+        if (FAILED(hr)) { dxgiCopyDisabled = true; nv12Tex.Reset(); nv12Views[0].Reset(); return hr; }
+        D3D11_SHADER_RESOURCE_VIEW_DESC uvDesc{};
+        uvDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+        uvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        uvDesc.Texture2D.MipLevels = 1;
+        hr = device->CreateShaderResourceView(nv12Tex.Get(), &uvDesc, &nv12Views[1]);
+        if (FAILED(hr)) { dxgiCopyDisabled = true; nv12Tex.Reset(); nv12Views[0].Reset(); nv12Views[1].Reset(); return hr; }
+        return S_OK;
+    }
+
+    HRESULT uploadDxgi(IMFSample* sample) {
+        if (warp || layout.format != Format::NV12 || dxgiCopyDisabled) return E_NOTIMPL;
+        DWORD n{};
+        if (FAILED(sample->GetBufferCount(&n)) || n != 1) return E_NOTIMPL;
+        ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->GetBufferByIndex(0, &buffer)) || !buffer) return E_NOTIMPL;
+        ComPtr<IMFDXGIBuffer> dxgi;
+        if (FAILED(buffer.As(&dxgi)) || !dxgi) return E_NOTIMPL;
+        ComPtr<ID3D11Texture2D> src;
+        if (FAILED(dxgi->GetResource(IID_PPV_ARGS(&src))) || !src) return E_NOTIMPL;
+        ComPtr<ID3D11Device> owner;
+        src->GetDevice(&owner);
+        if (owner.Get() != device.Get()) return E_NOTIMPL;
+        D3D11_TEXTURE2D_DESC td{};
+        src->GetDesc(&td);
+        if (td.Format != DXGI_FORMAT_NV12 || td.Width < layout.w || td.Height < layout.h) return E_NOTIMPL;
+        UINT sub = 0;
+        if (FAILED(dxgi->GetSubresourceIndex(&sub))) return E_NOTIMPL;
+        CHECK_HR(ensureNv12CopyTarget());
+        // Copy only the visible frame; hardware decoders often align height to 16 px (e.g. 1088).
+        const D3D11_BOX box{0, 0, 0, layout.w, layout.h, 1};
+        ctx->CopySubresourceRegion(nv12Tex.Get(), 0, 0, 0, 0, src.Get(), sub, &box);
+        dxgiActive = true;
+        ready = true;
+        return S_OK;
+    }
+
     HRESULT init(HWND hwnd, bool software) {
         window = hwnd;
         D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
         CHECK_HR(D3D11CreateDevice(nullptr, software ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE,
             nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
             D3D11_SDK_VERSION, &device, nullptr, &ctx));
+        if (!software) {
+            ComPtr<ID3D10Multithread> mt;
+            if (SUCCEEDED(device.As(&mt)) && mt) mt->SetMultithreadProtected(TRUE);
+        }
         ComPtr<IDXGIDevice1> dx;
         ComPtr<IDXGIAdapter> adapter;
         ComPtr<IDXGIFactory2> factory;
@@ -151,6 +226,8 @@ class Renderer {
     }
 public:
     bool warp{};
+    bool usingDxgi() const { return dxgiActive; }
+    ID3D11Device* rawDevice() const { return !warp ? device.Get() : nullptr; }
     bool canSharpen() const { return textPS && sharpPS && layout.format==Format::NV12; }
     Filter currentFilter() const { return filter; }
     void setFilter(Filter next) { filter=canSharpen() ? next : Filter::Original; }
@@ -158,17 +235,22 @@ public:
         if (ctx) {
             ctx->ClearState();
             target.Reset(); chain.Reset();
+            nv12Views[0].Reset(); nv12Views[1].Reset(); nv12Tex.Reset();
             ctx->Flush();
         }
         *this = Renderer{};
     }
-    HRESULT open(HWND hwnd, const Layout& l, View mode = View::Whole, bool vertical = false, UINT turn = 0) {
+    HRESULT initDevice(HWND hwnd) {
         reset();
         if (FAILED(init(hwnd, false))) {
             reset();
             warp = true;
             CHECK_HR(init(hwnd, true));
         }
+        return S_OK;
+    }
+    HRESULT open(HWND hwnd, const Layout& l, View mode = View::Whole, bool vertical = false, UINT turn = 0) {
+        CHECK_HR(initDevice(hwnd));
         view = mode;
         portrait = vertical;
         portraitTurn = turn;
@@ -178,18 +260,20 @@ public:
         layout = l;
         if (!canSharpen()) filter=Filter::Original;
         ready = false;
+        dxgiActive = false;
+        nv12Views[0].Reset(); nv12Views[1].Reset(); nv12Tex.Reset();
         for (auto& plane : planes) plane = {};
         const UINT w = l.w, h = l.h;
         if (l.format == Format::RGB32) CHECK_HR(planes[0].create(device.Get(), w, h, 4));
         else if (l.format == Format::YUY2 || l.format == Format::UYVY)
             CHECK_HR(planes[0].create(device.Get(), w / 2, h, 4));
-        else {
+        else if (l.format == Format::NV12) {
+            CHECK_HR(planes[0].create(device.Get(), w, h, 1, !warp));
+            CHECK_HR(planes[1].create(device.Get(), w / 2, h / 2, 2, !warp));
+        } else {
             CHECK_HR(planes[0].create(device.Get(), w, h, 1));
-            if (l.format == Format::NV12) CHECK_HR(planes[1].create(device.Get(), w / 2, h / 2, 2));
-            else {
-                CHECK_HR(planes[1].create(device.Get(), w / 2, h / 2, 1));
-                CHECK_HR(planes[2].create(device.Get(), w / 2, h / 2, 1));
-            }
+            CHECK_HR(planes[1].create(device.Get(), w / 2, h / 2, 1));
+            CHECK_HR(planes[2].create(device.Get(), w / 2, h / 2, 1));
         }
         return setView(view,portrait,portraitTurn);
     }
@@ -232,13 +316,23 @@ public:
         return S_OK;
     }
     HRESULT upload(IMFSample* sample) {
+        if (SUCCEEDED(uploadDxgi(sample))) return S_OK;
+        dxgiActive = false;
         LockedFrame f;
         CHECK_HR(f.open(sample, layout));
         int64_t pos = int64_t(uintptr_t(f.top)) - int64_t(uintptr_t(f.data));
+        const UINT uvStart = layout.bufH ? layout.bufH : layout.h;
+        // Check the last UV row before replacing either plane of the current frame.
+        if (layout.format == Format::NV12) {
+            if (f.pitch <= 0 || f.pitch % 2) return MF_E_INVALIDMEDIATYPE;
+            if (pos < 0 || f.pitch < LONG(layout.w) ||
+                pos + int64_t(f.pitch) * (uvStart + layout.h / 2 - 1) + layout.w > f.length)
+                return MF_E_BUFFERTOOSMALL;
+        }
         CHECK_HR(planes[0].upload(ctx.Get(), f, pos, f.pitch));
         if (planes[1].texture) {
             if (f.pitch < 0 || f.pitch % 2) return MF_E_INVALIDMEDIATYPE;
-            pos += int64_t(f.pitch) * layout.h;
+            pos += int64_t(f.pitch) * uvStart;
             LONG stride = planes[2].texture ? f.pitch / 2 : f.pitch;
             CHECK_HR(planes[1].upload(ctx.Get(), f, pos, stride));
             pos += int64_t(stride) * (layout.h / 2);
@@ -267,7 +361,11 @@ public:
                          filter==Filter::Text ? textPS.Get() : ps.Get(), nullptr, 0);
         ctx->PSSetSamplers(0, 1, sampler.GetAddressOf());
         ctx->PSSetConstantBuffers(0, 1, params.GetAddressOf());
-        ID3D11ShaderResourceView* views[]{planes[0].view.Get(), planes[1].view.Get(), planes[2].view.Get()};
+        ID3D11ShaderResourceView* views[]{
+            dxgiActive ? nv12Views[0].Get() : planes[0].view.Get(),
+            dxgiActive ? nv12Views[1].Get() : planes[1].view.Get(),
+            dxgiActive ? nullptr : planes[2].view.Get()
+        };
         ctx->PSSetShaderResources(0, 3, views);
         ctx->Draw(3, 0);
         return S_OK;
